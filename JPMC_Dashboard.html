@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>JPMC QC Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600;700;900&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:        #0a0c0f;
+      --panel:     #0f1217;
+      --border:    #1e2530;
+      --dim:       #2a3340;
+      --text:      #c8d4e0;
+      --muted:     #4a5a6a;
+      --accent:    #00aaff;
+
+      --good-bg:   #021a08;
+      --good-glow: #00e64d;
+      --good-text: #00ff55;
+
+      --bad-bg:    #1a0202;
+      --bad-glow:  #ff3333;
+      --bad-text:  #ff4444;
+
+      --moist-col: #ffaa00;
+      --ss-col:    #ff4444;
+
+      --mono: 'Share Tech Mono', monospace;
+      --sans: 'Barlow', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      overflow-x: hidden;
+    }
+
+    /* scanline overlay */
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.07) 2px,
+        rgba(0,0,0,0.07) 4px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    /* ── HEADER ──────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 28px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .logo-group { display: flex; align-items: center; gap: 12px; }
+    .logo-icon {
+      width: 34px; height: 34px;
+      border: 2px solid var(--accent);
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .logo-icon svg { width: 18px; height: 18px; stroke: var(--accent); }
+    .logo-text { font-size: 13px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: var(--text); }
+    .logo-sub  { font-size: 10px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; font-family: var(--mono); }
+
+    .header-right { display: flex; align-items: center; gap: 20px; }
+    .api-pill {
+      display: flex; align-items: center; gap: 6px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      background: var(--bg); border: 1px solid var(--border);
+      padding: 5px 12px; border-radius: 20px;
+    }
+    .api-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+    .api-dot.online  { background: var(--good-text); box-shadow: 0 0 6px var(--good-glow); }
+    .api-dot.offline { background: var(--bad-text);  box-shadow: 0 0 6px var(--bad-glow); }
+
+    .clock { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+    /* ── MAIN GRID ───────────────────────────────── */
+    main {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      grid-template-rows: auto 1fr;
+      gap: 16px;
+      padding: 16px 20px;
+      max-width: 1200px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* ── VERDICT PANEL (big good/bad) ─────────────── */
+    .verdict-panel {
+      grid-column: 1;
+      grid-row: 1;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+      overflow: hidden;
+      position: relative;
+      min-height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.4s, background 0.4s;
+    }
+
+    .verdict-panel.state-good {
+      border-color: var(--good-glow);
+      background: var(--good-bg);
+      box-shadow: 0 0 40px rgba(0,230,77,0.08), inset 0 0 60px rgba(0,230,77,0.04);
+    }
+    .verdict-panel.state-bad {
+      border-color: var(--bad-glow);
+      background: var(--bad-bg);
+      box-shadow: 0 0 40px rgba(255,51,51,0.1), inset 0 0 60px rgba(255,51,51,0.05);
+    }
+
+    /* pulse ring on verdict */
+    .verdict-panel.state-good::before,
+    .verdict-panel.state-bad::before {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      border-radius: 12px;
+      animation: ring-pulse 2s ease-out infinite;
+      pointer-events: none;
+    }
+    .verdict-panel.state-good::before { border: 2px solid var(--good-glow); }
+    .verdict-panel.state-bad::before  { border: 2px solid var(--bad-glow); }
+    @keyframes ring-pulse {
+      0%   { opacity: 0.9; transform: scale(1); }
+      100% { opacity: 0;   transform: scale(1.04); }
+    }
+
+    .verdict-inner {
+      text-align: center;
+      padding: 32px 40px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .verdict-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+
+    .verdict-word {
+      font-size: clamp(64px, 10vw, 110px);
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+      transition: color 0.3s, text-shadow 0.3s;
+      color: var(--dim);
+    }
+    .verdict-word.good {
+      color: var(--good-text);
+      text-shadow: 0 0 40px rgba(0,255,85,0.5), 0 0 80px rgba(0,255,85,0.2);
+    }
+    .verdict-word.bad {
+      color: var(--bad-text);
+      text-shadow: 0 0 40px rgba(255,68,68,0.5), 0 0 80px rgba(255,68,68,0.2);
+    }
+
+    .verdict-sub {
+      margin-top: 10px;
+      font-size: 15px;
+      font-weight: 400;
+      color: var(--muted);
+      font-family: var(--mono);
+      min-height: 22px;
+      transition: color 0.3s;
+    }
+    .verdict-sub.good { color: rgba(0,255,85,0.6); }
+    .verdict-sub.bad  { color: rgba(255,68,68,0.6); }
+
+    .verdict-conf {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .conf-track {
+      width: 160px; height: 4px;
+      background: var(--dim);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .conf-fill {
+      height: 100%;
+      border-radius: 4px;
+      background: var(--muted);
+      transition: width 0.5s ease, background 0.3s;
+      width: 0%;
+    }
+    .conf-fill.good { background: var(--good-text); box-shadow: 0 0 8px var(--good-glow); }
+    .conf-fill.bad  { background: var(--bad-text);  box-shadow: 0 0 8px var(--bad-glow); }
+    .conf-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      min-width: 42px;
+      text-align: left;
+    }
+
+    /* scanning state */
+    .verdict-panel.scanning .verdict-word {
+      animation: scan-flicker 0.5s ease-in-out infinite;
+      color: var(--accent);
+      text-shadow: 0 0 30px rgba(0,170,255,0.5);
+    }
+    @keyframes scan-flicker {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.6; }
+    }
+
+    /* ── CAMERA PANEL ────────────────────────────── */
+    .camera-panel {
+      grid-column: 1;
+      grid-row: 2;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+      overflow: hidden;
+      position: relative;
+      aspect-ratio: 16/9;
+    }
+
+    #video { width: 100%; height: 100%; object-fit: cover; display: none; }
+
+    .cam-placeholder {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 10px; color: var(--muted);
+    }
+    .cam-placeholder svg { width: 40px; height: 40px; opacity: 0.4; }
+    .cam-placeholder span { font-size: 13px; font-family: var(--mono); }
+
+    /* corner brackets */
+    .brackets { position: absolute; inset: 0; pointer-events: none; display: none; }
+    .brk {
+      position: absolute; width: 20px; height: 20px;
+      border-color: var(--accent); border-style: solid; opacity: 0.7;
+    }
+    .brk.tl { top: 12px;  left: 12px;  border-width: 2px 0 0 2px; }
+    .brk.tr { top: 12px;  right: 12px; border-width: 2px 2px 0 0; }
+    .brk.bl { bottom: 12px; left: 12px;  border-width: 0 0 2px 2px; }
+    .brk.br { bottom: 12px; right: 12px; border-width: 0 2px 2px 0; }
+
+    .scan-beam {
+      position: absolute; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: 0;
+      top: 0;
+    }
+    .scan-beam.active {
+      opacity: 0.9;
+      animation: beam 1.2s linear infinite;
+    }
+    @keyframes beam { 0% { top: 10%; } 100% { top: 90%; } }
+
+    .flash-overlay {
+      position: absolute; inset: 0;
+      background: #fff; opacity: 0; pointer-events: none;
+      transition: opacity 0.06s;
+    }
+    .flash-overlay.active { opacity: 0.5; }
+
+    /* cam controls */
+    .cam-controls {
+      display: flex; gap: 8px;
+      padding: 10px;
+      background: rgba(10,12,15,0.85);
+      border-top: 1px solid var(--border);
+      position: absolute; bottom: 0; left: 0; right: 0;
+    }
+    .cam-btn {
+      flex: 1; padding: 8px 6px;
+      font-family: var(--mono); font-size: 12px;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel); color: var(--muted);
+      transition: all 0.15s;
+    }
+    .cam-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .cam-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+    .cam-btn.primary {
+      background: var(--accent); color: #000;
+      border-color: var(--accent); font-weight: 700;
+    }
+    .cam-btn.primary:hover:not(:disabled) { background: #33bbff; }
+
+    .upload-row {
+      padding: 0 10px 10px;
+      position: absolute; bottom: 52px; left: 0; right: 0;
+    }
+    .upload-lbl {
+      display: block; text-align: center;
+      padding: 7px; font-family: var(--mono); font-size: 11px;
+      color: var(--muted); cursor: pointer;
+      border: 1px dashed var(--dim); border-radius: 6px;
+      transition: border-color 0.15s, color 0.15s;
+      background: rgba(10,12,15,0.6);
+    }
+    .upload-lbl:hover { border-color: var(--accent); color: var(--accent); }
+    input[type=file] { display: none; }
+
+    /* ── RIGHT SIDEBAR ───────────────────────────── */
+    .sidebar {
+      grid-column: 2;
+      grid-row: 1 / 3;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+
+    .panel-title {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 14px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .panel-title::after {
+      content: '';
+      flex: 1; height: 1px;
+      background: var(--border);
+    }
+
+    /* Stage pipeline */
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .stage-row {
+      display: flex; align-items: center;
+      gap: 10px; padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      transition: border-color 0.3s, background 0.3s;
+    }
+    .stage-row.pass { border-color: rgba(0,230,77,0.4); background: rgba(0,230,77,0.04); }
+    .stage-row.fail { border-color: rgba(255,51,51,0.4); background: rgba(255,51,51,0.04); }
+    .stage-row.skip { opacity: 0.4; }
+
+    .stage-num {
+      font-family: var(--mono); font-size: 10px;
+      color: var(--muted); min-width: 20px;
+    }
+    .stage-info { flex: 1; }
+    .stage-name { font-size: 12px; font-weight: 600; color: var(--text); }
+    .stage-result { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .stage-result.pass { color: var(--good-text); }
+    .stage-result.fail { color: var(--bad-text); }
+    .stage-icon { font-size: 16px; }
+
+    .pipeline-arrow {
+      text-align: center;
+      color: var(--dim);
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    /* Defect type detail */
+    .defect-type-row {
+      display: flex; align-items: center;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .defect-type-row:last-child { border-bottom: none; }
+    .defect-name { font-size: 13px; font-weight: 600; }
+    .defect-name.moisture  { color: var(--moist-col); }
+    .defect-name.shortshot { color: var(--ss-col); }
+    .defect-conf-bar-wrap { flex: 1; margin: 0 12px; height: 3px; background: var(--dim); border-radius: 3px; overflow: hidden; }
+    .defect-conf-bar { height: 100%; border-radius: 3px; transition: width 0.4s; }
+    .defect-conf-bar.moisture  { background: var(--moist-col); }
+    .defect-conf-bar.shortshot { background: var(--ss-col); }
+    .defect-conf-val { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 38px; text-align: right; }
+
+    .no-defect-msg {
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      padding: 10px 0;
+    }
+
+    /* Session counter */
+    .counters {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+    }
+    .counter-cell {
+      text-align: center;
+      padding: 10px 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .counter-val {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1;
+    }
+    .counter-val.good-c    { color: var(--good-text); }
+    .counter-val.bad-c     { color: var(--bad-text); }
+    .counter-val.total-c   { color: var(--accent); }
+    .counter-lbl {
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* yield bar */
+    .yield-row { margin-top: 10px; }
+    .yield-label {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .yield-val { color: var(--good-text); }
+    .yield-track {
+      height: 6px; background: var(--dim);
+      border-radius: 6px; overflow: hidden;
+    }
+    .yield-fill {
+      height: 100%; border-radius: 6px;
+      background: linear-gradient(90deg, var(--good-text), var(--accent));
+      transition: width 0.6s ease;
+      width: 0%;
+    }
+
+    /* last scan */
+    .last-scan-time {
+      font-family: var(--mono); font-size: 11px;
+      color: var(--muted); text-align: center;
+      padding: 4px 0;
+    }
+
+    /* status bar */
+    .status-bar {
+      padding: 6px 10px;
+      position: absolute;
+      top: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(10,12,15,0.85);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      font-family: var(--mono); font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+
+    /* ── FOOTER ──────────────────────────────────── */
+    footer {
+      padding: 10px 28px;
+      border-top: 1px solid var(--border);
+      display: flex; align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono); font-size: 10px;
+      color: var(--muted);
+      background: var(--panel);
+    }
+
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; grid-template-rows: auto auto auto; }
+      .sidebar { grid-column: 1; grid-row: 3; }
+      .verdict-word { font-size: 56px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo-group">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+      </svg>
+    </div>
+    <div>
+      <div class="logo-text">JPMC QC System</div>
+      <div class="logo-sub">Defect Detection Dashboard</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="api-pill">
+      <div class="api-dot" id="apiDot"></div>
+      <span id="apiStatusText">Checking...</span>
+    </div>
+    <div class="clock" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<!-- ── MAIN ── -->
+<main>
+
+  <!-- Verdict -->
+  <div class="verdict-panel" id="verdictPanel">
+    <div class="verdict-inner">
+      <div class="verdict-label">QC Result</div>
+      <div class="verdict-word" id="verdictWord">READY</div>
+      <div class="verdict-sub" id="verdictSub">Awaiting scan</div>
+      <div class="verdict-conf">
+        <div class="conf-track"><div class="conf-fill" id="confFill"></div></div>
+        <div class="conf-num" id="confNum">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Camera -->
+  <div class="camera-panel">
+    <div class="cam-placeholder" id="camPlaceholder">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+        <circle cx="12" cy="13" r="4"/>
+      </svg>
+      <span>Camera not active</span>
+    </div>
+    <video id="video" autoplay playsinline muted></video>
+    <div class="brackets" id="brackets">
+      <div class="brk tl"></div><div class="brk tr"></div>
+      <div class="brk bl"></div><div class="brk br"></div>
+    </div>
+    <div class="scan-beam" id="scanBeam"></div>
+    <div class="flash-overlay" id="flashOverlay"></div>
+    <canvas id="maskCanvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
+    <div class="status-bar" id="statusBar">Start camera to begin scanning</div>
+    <div class="upload-row">
+      <label class="upload-lbl" for="fileInput">[ upload image ]</label>
+      <input type="file" id="fileInput" accept="image/*" onchange="handleUpload(event)">
+    </div>
+    <div class="cam-controls">
+      <button class="cam-btn" id="btnStart" onclick="startCamera()">Start</button>
+      <button class="cam-btn primary" id="btnScan" onclick="captureAndDetect()" disabled>▶ Scan</button>
+      <button class="cam-btn" id="btnStop" onclick="stopCamera()" disabled>Stop</button>
+    </div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+
+    <!-- Pipeline stages -->
+    <div class="panel">
+      <div class="panel-title">Pipeline</div>
+      <div class="pipeline">
+        <div class="stage-row" id="stage1Row">
+          <div class="stage-num">S1</div>
+          <div class="stage-info">
+            <div class="stage-name">Classifier</div>
+            <div class="stage-result" id="stage1Result">Awaiting input</div>
+          </div>
+          <div class="stage-icon" id="stage1Icon">○</div>
+        </div>
+        <div class="pipeline-arrow">↓</div>
+        <div class="stage-row skip" id="stage2Row">
+          <div class="stage-num">S2</div>
+          <div class="stage-info">
+            <div class="stage-name">Segmentation</div>
+            <div class="stage-result" id="stage2Result">Awaiting Stage 1</div>
+          </div>
+          <div class="stage-icon" id="stage2Icon">○</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Defect detail -->
+    <div class="panel">
+      <div class="panel-title">Defect Detail</div>
+      <div id="defectDetail">
+        <div class="no-defect-msg" id="noDefectMsg">No defect detected</div>
+      </div>
+    </div>
+
+    <!-- Session stats -->
+    <div class="panel">
+      <div class="panel-title">Session Stats</div>
+      <div class="counters">
+        <div class="counter-cell">
+          <div class="counter-val total-c" id="cntTotal">0</div>
+          <div class="counter-lbl">Total</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-val good-c" id="cntGood">0</div>
+          <div class="counter-lbl">Good</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-val bad-c" id="cntBad">0</div>
+          <div class="counter-lbl">Defect</div>
+        </div>
+      </div>
+      <div class="yield-row">
+        <div class="yield-label">
+          <span>Yield Rate</span>
+          <span class="yield-val" id="yieldVal">—</span>
+        </div>
+        <div class="yield-track">
+          <div class="yield-fill" id="yieldFill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Last scan -->
+    <div class="panel">
+      <div class="panel-title">Last Scan</div>
+      <div class="last-scan-time" id="lastScanTime">—</div>
+    </div>
+
+  </div>
+</main>
+
+<footer>
+  <span>James Polymers Manufacturing Corp &bull; QC Internship Prototype</span>
+  <span>Stage 1: YOLOv11n-cls &nbsp;→&nbsp; Stage 2: YOLOv11n-seg (segmentation)</span>
+</footer>
+
+<script>
+  const API_URL = 'http://localhost:8000/detect';
+
+  // Defect class display config
+  const DEFECT_LABELS = {
+    'WV_M' : { name: 'Moisture Defect',   type: 'moisture',  color: '#ffaa00' },
+    'WV_SS': { name: 'Short-Shot Defect', type: 'shortshot', color: '#ff4444' },
+  };
+  function defectColor(cls) {
+    return DEFECT_LABELS[cls]?.color || '#00aaff';
+  }
+  function defectTypeClass(cls) {
+    return DEFECT_LABELS[cls]?.type || 'shortshot';
+  }
+
+  let stream     = null;
+  let stats      = { total: 0, good: 0, bad: 0 };
+  let lastImgW   = 1;   // original image dimensions returned by server
+  let lastImgH   = 1;
+  let lastPreds  = [];  // stored to redraw masks on resize
+
+  // ── Clock ─────────────────────────────────────
+  function updateClock() {
+    document.getElementById('clock').textContent =
+      new Date().toTimeString().slice(0,8);
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // ── API status ────────────────────────────────
+  async function checkAPI() {
+    try {
+      const r = await fetch('http://localhost:8000/');
+      const ok = r.ok;
+      document.getElementById('apiDot').className    = 'api-dot ' + (ok ? 'online' : 'offline');
+      document.getElementById('apiStatusText').textContent = ok ? 'API online' : 'API error';
+    } catch {
+      document.getElementById('apiDot').className    = 'api-dot offline';
+      document.getElementById('apiStatusText').textContent = 'API offline';
+    }
+  }
+  checkAPI();
+  setInterval(checkAPI, 10000);
+
+  // ── Camera ────────────────────────────────────
+  const video = document.getElementById('video');
+
+  async function startCamera() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      video.style.display = 'block';
+      document.getElementById('camPlaceholder').style.display = 'none';
+      document.getElementById('brackets').style.display       = 'block';
+      clearMaskCanvas();
+      setStatus('Camera ready — press ▶ Scan');
+      btn('btnStart', true); btn('btnScan', false); btn('btnStop', false);
+    } catch(e) {
+      setStatus('Camera error: ' + e.message);
+    }
+  }
+
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.style.display = 'none';
+    document.getElementById('camPlaceholder').style.display = 'flex';
+    document.getElementById('brackets').style.display       = 'none';
+    clearMaskCanvas();
+    setStatus('Camera stopped');
+    btn('btnStart', false); btn('btnScan', true); btn('btnStop', true);
+  }
+
+  async function captureAndDetect() {
+    const fl = document.getElementById('flashOverlay');
+    fl.classList.add('active');
+    setTimeout(() => fl.classList.remove('active'), 150);
+
+    document.getElementById('scanBeam').classList.add('active');
+    setScanning(true);
+    btn('btnScan', true);
+    setStatus('Scanning...');
+    clearMaskCanvas();
+
+    const canvas = document.createElement('canvas');
+    canvas.width  = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+
+    canvas.toBlob(async blob => {
+      try {
+        const fd = new FormData();
+        fd.append('file', blob, 'capture.jpg');
+        const res = await fetch(API_URL, { method: 'POST', body: fd });
+        if (!res.ok) throw new Error('Server error ' + res.status);
+        showResult(await res.json());
+      } catch(e) {
+        setStatus('Error: ' + e.message);
+      } finally {
+        document.getElementById('scanBeam').classList.remove('active');
+        setScanning(false);
+        btn('btnScan', false);
+      }
+    }, 'image/jpeg', 0.9);
+  }
+
+  async function handleUpload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    setScanning(true);
+    setStatus('Scanning uploaded image...');
+    clearMaskCanvas();
+    try {
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      const res = await fetch(API_URL, { method: 'POST', body: fd });
+      if (!res.ok) throw new Error('Server error ' + res.status);
+      showResult(await res.json());
+    } catch(e) {
+      setStatus('Error: ' + e.message);
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  // ── Mask drawing ──────────────────────────────
+  function clearMaskCanvas() {
+    const c = document.getElementById('maskCanvas');
+    c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  }
+
+  function drawMasks(predictions, imgW, imgH) {
+    const camPanel = document.querySelector('.camera-panel');
+    const c        = document.getElementById('maskCanvas');
+    const dispW    = camPanel.offsetWidth;
+    const dispH    = camPanel.offsetHeight;
+    c.width  = dispW;
+    c.height = dispH;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, dispW, dispH);
+
+    // Scale factor from model image coords → display pixels
+    const scaleX = dispW / imgW;
+    const scaleY = dispH / imgH;
+
+    predictions.forEach(pred => {
+      const color = defectColor(pred.class);
+
+      // ── Draw segmentation mask polygon ──
+      if (pred.mask && pred.mask.length > 2) {
+        ctx.beginPath();
+        ctx.moveTo(pred.mask[0][0] * scaleX, pred.mask[0][1] * scaleY);
+        for (let i = 1; i < pred.mask.length; i++) {
+          ctx.lineTo(pred.mask[i][0] * scaleX, pred.mask[i][1] * scaleY);
+        }
+        ctx.closePath();
+        ctx.fillStyle   = color + '40';   // 25% opacity fill
+        ctx.strokeStyle = color;
+        ctx.lineWidth   = 2;
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Fallback: draw bounding box if no mask
+        const bx = pred.x * scaleX;
+        const by = pred.y * scaleY;
+        const bw = (pred.width  - pred.x) * scaleX;
+        const bh = (pred.height - pred.y) * scaleY;
+        ctx.strokeStyle = color;
+        ctx.lineWidth   = 2;
+        ctx.strokeRect(bx, by, bw, bh);
+      }
+
+      // ── Label badge ──
+      const lx   = (pred.mask?.length > 0 ? pred.mask[0][0] : pred.x) * scaleX;
+      const ly   = (pred.mask?.length > 0 ? pred.mask[0][1] : pred.y) * scaleY - 6;
+      const text = `${pred.class}  ${(pred.confidence * 100).toFixed(1)}%`;
+      ctx.font         = 'bold 12px "Share Tech Mono", monospace';
+      const tw         = ctx.measureText(text).width;
+      ctx.fillStyle    = color;
+      ctx.fillRect(lx, ly - 16, tw + 10, 18);
+      ctx.fillStyle    = '#000';
+      ctx.fillText(text, lx + 5, ly - 2);
+    });
+  }
+
+  // ── Result ────────────────────────────────────
+  function showResult(data) {
+    // New response format: status, stage1_label, confidence, defect_found, predictions, image_width, image_height
+    const isGood   = data.status === 'good' || !data.defect_found;
+    const s1Label  = data.stage1_label || '?';
+    const s1Conf   = data.confidence   || 0;
+    const s1Pct    = (s1Conf * 100).toFixed(1);
+    const preds    = (data.predictions || []);
+
+    // Store for potential redraw
+    lastImgW  = data.image_width  || 640;
+    lastImgH  = data.image_height || 480;
+    lastPreds = preds;
+
+    // ── Verdict panel ──
+    const vPanel = document.getElementById('verdictPanel');
+    const vWord  = document.getElementById('verdictWord');
+    const vSub   = document.getElementById('verdictSub');
+    const cFill  = document.getElementById('confFill');
+    const cNum   = document.getElementById('confNum');
+
+    vPanel.className  = 'verdict-panel ' + (isGood ? 'state-good' : 'state-bad');
+    vWord.className   = 'verdict-word '  + (isGood ? 'good' : 'bad');
+    vSub.className    = 'verdict-sub '   + (isGood ? 'good' : 'bad');
+    vWord.textContent = isGood ? 'GOOD' : 'DEFECT';
+    vSub.textContent  = isGood ? 'No defect detected' : 'Defect identified';
+
+    const dispConf = isGood ? s1Conf : (preds[0]?.confidence || s1Conf);
+    const dispPct  = (dispConf * 100).toFixed(1);
+    cFill.className   = 'conf-fill ' + (isGood ? 'good' : 'bad');
+    cFill.style.width = dispPct + '%';
+    cNum.textContent  = dispPct + '%';
+
+    // ── Stage 1 chip ──
+    const s1Row = document.getElementById('stage1Row');
+    const s1Res = document.getElementById('stage1Result');
+    const s1Ico = document.getElementById('stage1Icon');
+    s1Row.className   = 'stage-row ' + (isGood ? 'pass' : 'fail');
+    s1Res.className   = 'stage-result ' + (isGood ? 'pass' : 'fail');
+    s1Res.textContent = `${s1Label} — ${s1Pct}%`;
+    s1Ico.textContent = isGood ? '✓' : '✗';
+
+    // ── Stage 2 chip ──
+    const s2Row = document.getElementById('stage2Row');
+    const s2Res = document.getElementById('stage2Result');
+    const s2Ico = document.getElementById('stage2Icon');
+
+    if (isGood) {
+      s2Row.className   = 'stage-row skip';
+      s2Res.className   = 'stage-result';
+      s2Res.textContent = 'Skipped — no defect';
+      s2Ico.textContent = '—';
+    } else if (preds.length === 0) {
+      s2Row.className   = 'stage-row fail';
+      s2Res.className   = 'stage-result fail';
+      s2Res.textContent = 'No segments detected';
+      s2Ico.textContent = '?';
+    } else {
+      const top = preds[0];
+      const hasMask = top.mask && top.mask.length > 0;
+      s2Row.className   = 'stage-row fail';
+      s2Res.className   = 'stage-result fail';
+      s2Res.textContent = `${top.class} — ${(top.confidence*100).toFixed(1)}% ${hasMask ? '(mask ✓)' : '(bbox)'}`;
+      s2Ico.textContent = '✗';
+    }
+
+    // ── Defect detail panel ──
+    const dd = document.getElementById('defectDetail');
+    if (isGood || preds.length === 0) {
+      dd.innerHTML = `<div class="no-defect-msg">${isGood ? 'No defect detected' : 'Defect type unresolved'}</div>`;
+    } else {
+      dd.innerHTML = preds.map(p => {
+        const tc  = defectTypeClass(p.class);
+        const lbl = DEFECT_LABELS[p.class]?.name || p.class;
+        const pct = (p.confidence * 100).toFixed(1);
+        const hasMask = p.mask && p.mask.length > 0;
+        return `
+          <div class="defect-type-row">
+            <div style="flex:1;">
+              <span class="defect-name ${tc}">${p.class}</span>
+              <div style="font-size:10px;color:var(--muted);font-family:var(--mono);margin-top:2px;">
+                ${lbl}${hasMask ? ' &bull; mask' : ' &bull; bbox'}
+              </div>
+            </div>
+            <div class="defect-conf-bar-wrap">
+              <div class="defect-conf-bar ${tc}" style="width:${pct}%"></div>
+            </div>
+            <span class="defect-conf-val">${pct}%</span>
+          </div>`;
+      }).join('');
+    }
+
+    // ── Draw masks on canvas ──
+    if (!isGood && preds.length > 0) {
+      drawMasks(preds, lastImgW, lastImgH);
+    } else {
+      clearMaskCanvas();
+    }
+
+    // ── Session stats ──
+    stats.total++;
+    if (isGood) stats.good++; else stats.bad++;
+    document.getElementById('cntTotal').textContent = stats.total;
+    document.getElementById('cntGood').textContent  = stats.good;
+    document.getElementById('cntBad').textContent   = stats.bad;
+    const yld = stats.total > 0 ? ((stats.good / stats.total) * 100).toFixed(1) : 0;
+    document.getElementById('yieldVal').textContent  = yld + '%';
+    document.getElementById('yieldFill').style.width = yld + '%';
+
+    // ── Last scan time ──
+    document.getElementById('lastScanTime').textContent = new Date().toLocaleTimeString();
+
+    setStatus(isGood ? 'Scan complete — product is GOOD' : 'Scan complete — DEFECT detected');
+  }
+
+  // ── Helpers ───────────────────────────────────
+  function setScanning(on) {
+    const vPanel = document.getElementById('verdictPanel');
+    if (on) {
+      vPanel.className = 'verdict-panel scanning';
+      document.getElementById('verdictWord').textContent = 'SCANNING';
+      document.getElementById('verdictSub').textContent  = 'Processing image...';
+      document.getElementById('verdictSub').className    = 'verdict-sub';
+    }
+  }
+
+  function setStatus(msg) {
+    document.getElementById('statusBar').textContent = msg;
+  }
+
+  function btn(id, disabled) {
+    document.getElementById(id).disabled = disabled;
+  }
+
+  // Redraw masks if window resizes (canvas is pixel-sized)
+  window.addEventListener('resize', () => {
+    if (lastPreds.length > 0) {
+      drawMasks(lastPreds, lastImgW, lastImgH);
+    }
+  });
+</script>
+</body>
+</html>
